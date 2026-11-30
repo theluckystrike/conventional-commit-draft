@@ -1,5 +1,5 @@
 import { Notice, PluginSettingTab, type Setting, type SettingDefinitionItem } from 'obsidian';
-import { sponsorsSettingItems } from './license/github-obsidian';
+import { sponsorsSettingItems, proNoticeKind, renderProValueCard } from './license/github-obsidian';
 import { NEW_TEMPLATE } from './options';
 import { isPro, PRO_UI } from './pro';
 import type ConventionalCommitDraftPlugin from './main';
@@ -16,7 +16,7 @@ export class ConventionalCommitDraftSettingTab extends PluginSettingTab {
 	productSettingDefinitions(): SettingDefinitionItem[] {
 		return [
 			{ name: 'Free draft workflow', desc: 'Select commit subjects in a Markdown editor. Run Preview release draft from selection, check the text, then save a new note at the vault root.' },
-			...(this.draftPlugin.pro ? sponsorsSettingItems(this.draftPlugin.pro, PRO_UI) : []),
+			{ name: 'Pro catalog value', visible: () => !this.draftPlugin.pro || proNoticeKind(this.draftPlugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'conventional-commit-draft', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.draftPlugin.pro ? sponsorsSettingItems(this.draftPlugin.pro, PRO_UI) : []),
 			{ type: 'group', heading: 'Project type names and heading order (Pro)', items: [{ name: 'Type headings', desc: 'Use type=heading lines. Line order sets the report order. Types without a saved heading stay in Other.', render: (setting: Setting) => {
 				let value = this.draftPlugin.settings.headings;
 				setting.addTextArea((text) => text.setValue(value).setDisabled(!isPro()).onChange((text) => { value = text; }));

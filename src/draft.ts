@@ -15,7 +15,8 @@ export interface DraftOptions { title: string; project: string; headings: string
 export const DEFAULT_OPTIONS: DraftOptions = { title: 'Release draft', project: 'Project', headings: DEFAULT_HEADINGS, template: DEFAULT_TEMPLATE };
 
 export function parseSelection(text: string): Selection {
-	const lines = text.split(/\r\n|\n|\r/).filter((line) => line.trim());
+	const clean = (typeof text === 'string' ? text : '').replace(/^\uFEFF/, '');
+	const lines = clean.split(/\r\n|\n|\r/).filter((line) => line.trim());
 	if (!lines.length) throw new Error('Select one or more commit subjects in the Markdown editor.');
 	if (lines.length > MAX_LINES) throw new Error('Selection exceeds the 2,000 nonblank line limit. No draft was created.');
 	const commits: Commit[] = [];
@@ -30,12 +31,13 @@ export function parseSelection(text: string): Selection {
 
 /** Escape user text for a Markdown text node. The preview uses textContent. */
 export function literal(text: string): string {
-	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\\`*_{}[\]()#+.!|~^=$%-]/g, '\\$&');
+	return (typeof text === 'string' ? text : '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\\`*_{}[\]()#+.!|~^=$%-]/g, '\\$&');
 }
 
 export function headingMap(text: string): Map<string, string> {
 	const map = new Map<string, string>();
-	const lines = text.split('\n').filter((line) => line.trim());
+	const clean = (typeof text === 'string' ? text : '').replace(/^\uFEFF/, '');
+	const lines = clean.split(/\r\n|\n|\r/).filter((line) => line.trim());
 	if (!lines.length || lines.length > 30) throw new Error('Use 1 to 30 type=heading lines.');
 	for (const line of lines) {
 		const m = /^([a-z][a-z0-9-]*)=(.{1,80})$/.exec(line.trim());
@@ -46,14 +48,18 @@ export function headingMap(text: string): Map<string, string> {
 }
 
 export function validateTemplate(text: string): void {
-	if (text.length > 10000 || text.split('{{sections}}').length !== 2) throw new Error('The template must have one {{sections}} slot and at most 10,000 characters.');
+	if (typeof text !== 'string' || text.length > 10000 || text.split('{{sections}}').length !== 2) throw new Error('The template must have one {{sections}} slot and at most 10,000 characters.');
 }
 
 export function buildDraft(selection: Selection, options: DraftOptions = DEFAULT_OPTIONS): string {
-	const headings = headingMap(options.headings);
-	validateTemplate(options.template);
+	const opts = options ?? DEFAULT_OPTIONS;
+	const headings = headingMap(opts.headings);
+	validateTemplate(opts.template);
 	const grouped = new Map<string, Commit[]>();
-	for (const commit of selection.commits) {
+	const commits = Array.isArray(selection?.commits) ? selection.commits : [];
+	const review = Array.isArray(selection?.review) ? selection.review : [];
+	for (const commit of commits) {
+		if (!commit || typeof commit.type !== 'string') continue;
 		const group = grouped.get(commit.type) ?? [];
 		group.push(commit);
 		grouped.set(commit.type, group);
@@ -67,9 +73,9 @@ export function buildDraft(selection: Selection, options: DraftOptions = DEFAULT
 		const entries = group.map((c) => '- ' + (c.breaking ? '**BREAKING** ' : '') + (c.scope ? `(${literal(c.scope)}) ` : '') + literal(c.subject) + (c.hash ? ` (${c.hash})` : ''));
 		sections.push(`## ${literal(heading)}\n\n${entries.join('\n')}`);
 	}
-	if (selection.review.length) sections.push(`## Review\n\n${selection.review.map((line) => '- ' + literal(line)).join('\n')}`);
+	if (review.length) sections.push(`## Review\n\n${review.map((line) => '- ' + literal(line)).join('\n')}`);
 	// A callback prevents $ replacement syntax and placeholder text in subjects from being expanded.
-	return options.template.replace(/\{\{(title|project|sections)\}\}/g, (_, slot: string) => slot === 'sections' ? sections.join('\n\n') : literal(slot === 'title' ? options.title : options.project)).replace(/\n*$/, '') + '\n';
+	return opts.template.replace(/\{\{(title|project|sections)\}\}/g, (_, slot: string) => slot === 'sections' ? sections.join('\n\n') : literal(slot === 'title' ? opts.title : opts.project)).replace(/\n*$/, '') + '\n';
 }
 
 export function draftFromText(text: string, options: DraftOptions = DEFAULT_OPTIONS): string {
@@ -78,8 +84,9 @@ export function draftFromText(text: string, options: DraftOptions = DEFAULT_OPTI
 
 /** Root-only file names. A title cannot cause a write outside the vault. */
 export function fileBase(title: string): string {
+	const raw = typeof title === 'string' ? title : '';
 	// eslint-disable-next-line no-control-regex -- File names cannot contain control characters.
-	const clean = title.normalize().replace(/[\\/:*?"<>|#^[\]\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').trim();
+	const clean = raw.normalize().replace(/[\\/:*?"<>|#^[\]\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').trim();
 	// Keep whole code points and reserve bytes for the numbered suffix and extension.
 	let base = '';
 	let bytes = 0;
@@ -93,5 +100,6 @@ export function fileBase(title: string): string {
 	return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(base) ? `_${base}` : base;
 }
 export function numberedPath(title: string, n: number): string {
-	return `${fileBase(title)}${n === 1 ? '' : ` ${n}`}.md`;
+	const safeN = Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+	return `${fileBase(title)}${safeN === 1 ? '' : ` ${safeN}`}.md`;
 }

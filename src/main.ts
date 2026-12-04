@@ -15,10 +15,13 @@ export default class ConventionalCommitDraftPlugin extends Plugin {
 	private settingTab: ConventionalCommitDraftSettingTab | null = null;
 	readonly modals = new Set<DraftModal>();
 	private saving = false;
+	private unloaded = false;
 	async onload(): Promise<void> {
 		// First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
 		setupHello(this, WHATS_NEW);
+		this.unloaded = false;
 		await this.loadSettings();
+		if (this.unloaded) return;
 		const pro = createGitHubSponsors(this.app, this.manifest.id, SPONSORS, this);
 		pro.init();
 		this.pro = pro;
@@ -27,18 +30,24 @@ export default class ConventionalCommitDraftPlugin extends Plugin {
 		this.addSettingTab(this.settingTab);
 		this.register(pro.onChange(() => this.settingTab?.update()));
 		this.addCommand({ id: 'preview-draft', name: 'Preview release draft from selection', editorCallback: (editor: Editor) => this.previewSelection(editor.getSelection()) });
-		let unloaded = false;
-		this.register(() => { unloaded = true; });
 		this.app.workspace.onLayoutReady(() => {
-			if (unloaded) return;
+			if (this.unloaded) return;
 			void pro.refresh();
 			this.registerInterval(window.setInterval(() => void pro.refresh(), 6 * 60 * 60 * 1000));
 		});
 	}
-	onunload(): void { for (const modal of [...this.modals]) modal.close(); resetPro(); }
+	onunload(): void {
+		this.unloaded = true;
+		for (const modal of [...this.modals]) modal.close();
+		this.modals.clear();
+		this.pro = null;
+		this.settingTab = null;
+		resetPro();
+	}
 	async loadSettings(): Promise<void> { this.settings = normalizeSettings(await this.loadData() as unknown); }
 	async saveSettings(): Promise<void> { await this.saveData(this.settings); }
 	previewSelection(text: string): DraftModal | null {
+		if (this.unloaded) return null;
 		try { const modal = new DraftModal(this, parseSelection(text)); this.modals.add(modal); modal.open(); return modal; }
 		catch (error) { new Notice(error instanceof Error ? error.message : String(error)); return null; }
 	}
@@ -47,13 +56,13 @@ export default class ConventionalCommitDraftPlugin extends Plugin {
 		return { ...DEFAULT_OPTIONS, title, project, headings: isPro() ? this.settings.headings : DEFAULT_OPTIONS.headings, template: saved?.template ?? DEFAULT_OPTIONS.template };
 	}
 	async saveHeadings(text: string): Promise<boolean> {
-		if (!this.requirePro(PRO_HEADINGS)) return false;
+		if (this.unloaded || !this.requirePro(PRO_HEADINGS)) return false;
 		headingMap(text); this.settings.headings = text; await this.saveSettings(); return true;
 	}
 	async saveTemplate(template: ReportTemplate): Promise<boolean> {
-		if (!this.requirePro(PRO_TEMPLATES)) return false;
+		if (this.unloaded || !this.requirePro(PRO_TEMPLATES)) return false;
+		if (!template || typeof template.name !== 'string' || !template.name.trim()) throw new Error('Enter a template name.');
 		validateTemplate(template.template);
-		if (!template.name.trim()) throw new Error('Enter a template name.');
 		const normalized = normalizeSettings({ templates: [template] }).templates[0];
 		if (!normalized) throw new Error('Enter valid template text.');
 		const old = this.settings.templates.findIndex((item) => item.name === normalized.name);
@@ -67,7 +76,7 @@ export default class ConventionalCommitDraftPlugin extends Plugin {
 		proNotice(lead); return false;
 	}
 	async saveDraft(selection: Selection, title: string, project: string, templateName = ''): Promise<TFile | null> {
-		if (this.saving) return null;
+		if (this.unloaded || this.saving) return null;
 		this.saving = true;
 		try {
 			const report = buildDraft(selection, this.options(title, project, templateName));

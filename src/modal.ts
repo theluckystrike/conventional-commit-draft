@@ -12,8 +12,10 @@ export class DraftModal extends Modal {
 	private projectInput: TextComponent | null = null;
 	private templateInput: DropdownComponent | null = null;
 	private unbind: (() => void) | null = null;
+	private isClosed = false;
 	constructor(readonly plugin: ConventionalCommitDraftPlugin, readonly commitSelection: Selection) { super(plugin.app); }
 	onOpen(): void {
+		this.isClosed = false;
 		this.setTitle('Preview release draft'); this.modalEl.addClass('ccd-modal');
 		this.contentEl.createEl('p', { text: `${this.commitSelection.commits.length} parsed subjects. ${this.commitSelection.review.length} lines to review. Source note stays unchanged.` });
 		new Setting(this.contentEl).setName('Release title').addText((text) => { this.titleInput = text; text.setValue(this.releaseTitle).onChange((value) => { this.releaseTitle = value; this.redraw(); }); text.inputEl.maxLength = 200; text.inputEl.setAttribute('aria-label', 'Release title'); });
@@ -32,10 +34,12 @@ export class DraftModal extends Modal {
 		new Setting(this.contentEl).addButton((button) => button.setButtonText('Cancel').onClick(() => this.close())).addButton((button) => button.setButtonText('Save new draft').setCta().onClick(async () => {
 			button.setDisabled(true);
 			const file = await this.plugin.saveDraft(this.commitSelection, this.releaseTitle, this.projectName, this.templateName);
+			if (this.isClosed) return;
 			if (file) this.close(); else button.setDisabled(false);
 		}));
 	}
 	redraw(): void {
+		if (this.isClosed) return;
 		if (this.templateInput) {
 			const paid = isPro();
 			if (!paid) this.templateName = '';
@@ -46,5 +50,5 @@ export class DraftModal extends Modal {
 		}
 		if (this.preview) this.preview.textContent = buildDraft(this.commitSelection, this.plugin.options(this.releaseTitle, this.projectName, this.templateName));
 	}
-	onClose(): void { this.unbind?.(); this.unbind = null; this.plugin.modals.delete(this); this.contentEl.empty(); }
+	onClose(): void { this.isClosed = true; this.unbind?.(); this.unbind = null; this.plugin.modals.delete(this); this.contentEl.empty(); }
 }

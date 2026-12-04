@@ -3,7 +3,7 @@ import { App } from 'obsidian-test-mocks/obsidian';
 import { SponsorsManager } from '../src/license/index';
 import Plugin from '../src/main';
 import { DEFAULT_SETTINGS, NEW_TEMPLATE, normalizeSettings } from '../src/options';
-import { DEFAULT_HEADINGS, DEFAULT_OPTIONS, buildDraft, parseSelection } from '../src/draft';
+import { DEFAULT_HEADINGS, DEFAULT_OPTIONS, buildDraft, fileBase, headingMap, literal, numberedPath, parseSelection, validateTemplate } from '../src/draft';
 import { bindPro, isPro, resetPro, SPONSORS } from '../src/pro';
 import { DraftModal } from '../src/modal';
 import manifest from '../manifest.json';
@@ -126,5 +126,46 @@ describe('Signed-out network behavior', () => {
   manager.init(); bindPro(manager); await manager.refresh(); await manager.refreshNow();
   const { plugin } = make(); expect(await plugin.saveDraft(parseSelection('feat: local feature'), 'Local', 'Atlas')).not.toBeNull();
   manager.signOut(); manager.dispose(); expect(http).not.toHaveBeenCalled();
+ });
+});
+
+describe('Defensive edge cases and lifecycle guards', () => {
+ it('strips leading UTF-8 BOM and handles CRLF/CR in selection and headings', () => {
+  const sel = parseSelection('\uFEFFfeat: add search\r\nfix: repair links\rraw review line');
+  expect(sel.commits).toHaveLength(2);
+  expect(sel.commits[0]?.raw).toBe('feat: add search');
+  expect(sel.review).toEqual(['raw review line']);
+  const headings = headingMap('\uFEFFfeat=Features\r\nfix=Fixes\rdocs=Docs');
+  expect([...headings.entries()]).toEqual([['feat', 'Features'], ['fix', 'Fixes'], ['docs', 'Docs']]);
+ });
+ it('guards null and non-string inputs across draft helpers', () => {
+  expect(() => parseSelection(null as never)).toThrow('Select one or more commit subjects');
+  expect(literal(null as never)).toBe('');
+  expect(() => headingMap(null as never)).toThrow('type=heading');
+  expect(() => validateTemplate(null as never)).toThrow('{{sections}}');
+  expect(buildDraft(null as never, null as never)).toContain('# Release draft');
+  expect(fileBase(null as never)).toBe('Release draft');
+ });
+ it('clamps NaN, Infinity, and non-positive indices in numberedPath', () => {
+  expect(numberedPath('Draft', Number.NaN)).toBe('Draft.md');
+  expect(numberedPath('Draft', Number.POSITIVE_INFINITY)).toBe('Draft.md');
+  expect(numberedPath('Draft', 0)).toBe('Draft.md');
+  expect(numberedPath('Draft', -3)).toBe('Draft.md');
+  expect(numberedPath('Draft', 2.9)).toBe('Draft 2.md');
+ });
+ it('blocks preview, settings saves, and draft writes after onunload', async () => {
+  pro(); const { app, plugin } = make();
+  const create = vi.spyOn(app.vault, 'create');
+  plugin.onunload();
+  expect(plugin.previewSelection('feat: test')).toBeNull();
+  expect(await plugin.saveHeadings('feat=Features')).toBe(false);
+  expect(await plugin.saveTemplate(NEW_TEMPLATE)).toBe(false);
+  expect(await plugin.saveDraft(parseSelection('feat: test'), 'After unload', 'Atlas')).toBeNull();
+  expect(create).not.toHaveBeenCalled();
+  expect(plugin.saveData).not.toHaveBeenCalled();
+ });
+ it('rejects null template input with a clear validation error', async () => {
+  pro(); const { plugin } = make();
+  await expect(plugin.saveTemplate(null as never)).rejects.toThrow('Enter a template name.');
  });
 });
